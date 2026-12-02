@@ -49,6 +49,7 @@ export default function Home() {
     sentAlerts,
     unseenAlerts,
     dismissAlerts,
+    refreshAlerts,
     setReleaseSubscription,
     sendTestAlert,
     isReady,
@@ -163,17 +164,22 @@ export default function Home() {
   }, []);
 
   // A notification tapped while the app is open: the service worker focuses this window and says which release.
+  // Fetch the alert first: it moves the card to the top, so jumping before it arrives scrolls to the wrong place.
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
-      if (event.data?.type === "open-release" && typeof event.data.key === "string") jumpTo(event.data.key);
+      if (event.data?.type !== "open-release" || typeof event.data.key !== "string") return;
+      const key: string = event.data.key;
+      void refreshAlerts().then(() => jumpTo(key));
     };
     navigator.serviceWorker?.addEventListener("message", onMessage);
     return () => navigator.serviceWorker?.removeEventListener("message", onMessage);
-  }, [jumpTo]);
+  }, [jumpTo, refreshAlerts]);
 
   const listShown = setup.ready && permission === "granted" && (!setUpThisVisit || finishedSetup);
+  // Unseen alerts reorder the list, so wait for them (or for loading them to fail) before jumping.
+  const alertsLoaded = isReady || subscriptionError !== null;
   useEffect(() => {
-    if (!pendingJump || isLoading || !listShown) return;
+    if (!pendingJump || isLoading || !listShown || !alertsLoaded) return;
     // After the frame is painted, so the card is in the DOM and laid out.
     const frame = requestAnimationFrame(() => jump(pendingJump));
     return () => cancelAnimationFrame(frame);
@@ -208,7 +214,7 @@ export default function Home() {
     }
     // clearFilters only sets state, so leaving it out of the deps is safe.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pendingJump, isLoading, listShown, releases, visibleReleases]);
+  }, [pendingJump, isLoading, listShown, alertsLoaded, releases, visibleReleases]);
 
   useEffect(() => {
     if (!highlightedKey) return;
