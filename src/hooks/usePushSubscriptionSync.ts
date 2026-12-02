@@ -166,13 +166,13 @@ export function usePushSubscriptionSync(notificationPermission: NotificationPerm
   // Coming back to the app: pick up alerts that arrived while it was in the
   // background. Only alerts and "last sent" captions are refreshed, so
   // alert-level changes still waiting to sync aren't overwritten.
-  useEffect(() => {
-    if (!isReady) return;
-    const refresh = async () => {
-      if (document.visibilityState !== "visible") return;
-      const clientId = clientIdRef.current;
-      const endpoint = pushSubscriptionRef.current?.endpoint;
-      if (!clientId || !endpoint) return;
+  // Overlapping calls (coming back to the app and a tapped notification) share one request.
+  const refreshInFlightRef = useRef<Promise<void> | null>(null);
+  const refreshAlerts = useCallback((): Promise<void> => {
+    const clientId = clientIdRef.current;
+    const endpoint = pushSubscriptionRef.current?.endpoint;
+    if (!clientId || !endpoint) return Promise.resolve();
+    refreshInFlightRef.current ??= (async () => {
       try {
         const data = await fetchDeviceState(clientId, endpoint);
         setSentAlerts((prev) => {
@@ -185,11 +185,21 @@ export function usePushSubscriptionSync(notificationPermission: NotificationPerm
         addUnseenAlerts(data.unseenAlerts ?? []);
       } catch {
         // Not worth an error banner; the next return or reload tries again.
+      } finally {
+        refreshInFlightRef.current = null;
       }
+    })();
+    return refreshInFlightRef.current;
+  }, [addUnseenAlerts]);
+
+  useEffect(() => {
+    if (!isReady) return;
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void refreshAlerts();
     };
-    document.addEventListener("visibilitychange", refresh);
-    return () => document.removeEventListener("visibilitychange", refresh);
-  }, [isReady, addUnseenAlerts]);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [isReady, refreshAlerts]);
 
   const syncNow = useCallback(async (current: SubscriptionMap) => {
     const pushSubscription = pushSubscriptionRef.current;
@@ -305,6 +315,7 @@ export function usePushSubscriptionSync(notificationPermission: NotificationPerm
     sentAlerts,
     unseenAlerts,
     dismissAlerts,
+    refreshAlerts,
     setReleaseSubscription,
     sendTestAlert,
     isReady,
